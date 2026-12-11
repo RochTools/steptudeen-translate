@@ -51,7 +51,7 @@ export default {
             "X-Title": "StepTuDeen Translator"
           },
           body: JSON.stringify({
-            model: "openrouter/free",
+            model: "nvidia/nemotron-3.5-lightning:free",
             messages: [
          {
   role: "system",
