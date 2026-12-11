@@ -1,3 +1,46 @@
+const CACHE_VERSION = "v2"; // prompt ya model badlein to ise v3, v4... kar dein
+const DEFAULT_MODEL = "meta-llama/llama-3.3-70b-instruct:free"; // env.MODEL se bhi badal sakte hain
+
+const LANGUAGES = ["English", "Urdu", "Hindi", "Arabic", "French", "Spanish"];
+
+const LANG_RULES = {
+  English: `- Write "Allah", never "God".
+- "وہ ذات" means "the One" or "He", never "quality" or "entity".
+- Write "Surah Ghafir".
+- Use natural, fluent English. No word-for-word translation.`,
+  Hindi: `- Use natural Devanagari Hindi with common Islamic words (अल्लाह, दुआ, रिज़्क, हलाल, ईमान).
+- "ذات" = "ज़ात". Keep verb gender consistent: Allah is masculine.
+- Use nuqta letters (ज़, क़, ग़, फ़) correctly.
+- Avoid awkward literal translations.`,
+  Urdu: `- Use fluent, natural Urdu script with respectful Islamic expressions.
+- Keep grammar and gender correct.`,
+  Arabic: `- Use natural Modern Standard Arabic.
+- Keep Quranic verses exactly as in the Mushaf.`,
+  French: `- Use natural French. Write "Allah", not "Dieu".`,
+  Spanish: `- Use natural Spanish. Write "Allah", not "Dios".`
+};
+
+function buildSystemPrompt(targetLanguage) {
+  return `You are a professional translator of Islamic blog posts. The source text is HTML, usually in Urdu. Translate it into ${targetLanguage}.
+
+Rules:
+- Translate by meaning, not word for word. Sound natural, never robotic.
+- Preserve the original meaning, tone and message.
+- Preserve ALL HTML tags, attributes, links and formatting exactly. Translate only visible text.
+- Do not add, remove, summarize or explain anything.
+- Arabic Quranic verses: copy them unchanged, then give ONE natural translation. Never invent verses.
+- Keep Islamic terms accurate. Never replace "Allah" with "God" or "Ishwar".
+
+Language-specific rules:
+${LANG_RULES[targetLanguage]}
+
+Output ONLY the translated HTML. No comments, no explanations, no code fences.`;
+}
+
+function cleanOutput(text) {
+  return text.replace(/^\s*```(?:html)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+}
+
 export default {
   async fetch(request, env) {
     const allowedOrigin = "https://steptudeen.blogspot.com";
@@ -20,15 +63,17 @@ export default {
 
     try {
       const { postId, content, targetLanguage } = await request.json();
-      const languages = ["English", "Urdu", "Hindi", "Arabic", "French", "Spanish"];
+
       if (
         typeof postId !== "string" || postId.length < 1 || postId.length > 200 ||
         typeof content !== "string" || content.trim().length === 0 ||
-        content.length > 60000 || !languages.includes(targetLanguage)
+        content.length > 60000 || !LANGUAGES.includes(targetLanguage)
       ) return json({ error: "Invalid request" }, 400);
 
+      // Cache key (version included so old bad translations are skipped)
       const hashBuffer = await crypto.subtle.digest(
-        "SHA-256", new TextEncoder().encode(`${postId}:${targetLanguage}:${content}`)
+        "SHA-256",
+        new TextEncoder().encode(`${CACHE_VERSION}:${postId}:${targetLanguage}:${content}`)
       );
       const hash = Array.from(new Uint8Array(hashBuffer))
         .map(b => b.toString(16).padStart(2, "0")).join("");
@@ -51,55 +96,10 @@ export default {
             "X-Title": "StepTuDeen Translator"
           },
           body: JSON.stringify({
-            model: "nvidia/nemotron-3.5-lightning:free",
+            model: env.MODEL || DEFAULT_MODEL,
+            temperature: 0.2,
             messages: [
-         {
-  role: "system",
-  content: `
-You are a professional multilingual blog translator.
-
-Translate the supplied HTML into ${targetLanguage}.
-
-TRANSLATION RULES:
-
-1. Translate the meaning, not individual words.
-2. Use natural, fluent and grammatically correct language.
-3. Preserve the original meaning, tone, emotions and message.
-4. Never produce awkward, robotic or machine-translated sentences.
-5. Preserve all HTML tags, links, attributes and formatting.
-6. Translate only visible text.
-7. Never omit, summarize or add information.
-8. Check grammar, spelling, gender, sentence structure and readability.
-9. Use culturally appropriate expressions and natural idioms.
-
-RELIGIOUS CONTENT:
-- Preserve Islamic beliefs and terminology accurately.
-- Never replace Allah with God or Ishwar unnecessarily.
-- Keep Quranic verses, references and religious meanings accurate.
-- Do not invent Quranic quotations.
-- Translate religious expressions naturally.
-
-HINDI:
-- Use natural Devanagari Hindi.
-- Use correct masculine and feminine grammar.
-- Preserve commonly understood Islamic terms such as Allah,
-  Dua, Rizq, Halal and Imaan where appropriate.
-- Never use awkward literal translations.
-
-URDU:
-- Use fluent, natural Urdu script.
-- Maintain correct grammar and respectful Islamic expressions.
-
-ENGLISH:
-- Use natural, professional English.
-- Avoid literal translations and unnatural expressions.
-
-Before returning, silently review the complete translation
-for accuracy, grammar and readability.
-
-Return ONLY the translated HTML.
-`
-    },
+              { role: "system", content: buildSystemPrompt(targetLanguage) },
               { role: "user", content }
             ]
           })
@@ -110,14 +110,25 @@ Return ONLY the translated HTML.
         clearTimeout(timer);
       }
 
-      const result = await response.json();
+      let result;
+      try {
+        result = await response.json();
+      } catch (e) {
+        return json({ error: "Invalid AI response", details: String(e) }, 502);
+      }
+
       if (!response.ok) {
         return json({ error: "AI translation failed", details: result.error?.message || "Provider error" }, 502);
       }
-      const translation = result.choices?.[0]?.message?.content;
-      if (typeof translation !== "string" || !translation.trim()) {
+
+      const raw = result.choices?.[0]?.message?.content;
+      if (typeof raw !== "string" || !raw.trim()) {
         return json({ error: "Empty AI response" }, 502);
       }
+
+      const translation = cleanOutput(raw);
+      if (!translation) return json({ error: "Empty AI response" }, 502);
+
       await env.TRANSLATIONS.put(cacheKey, translation, { expirationTtl: 2592000 });
       return json({ success: true, cached: false, translation });
     } catch (error) {
