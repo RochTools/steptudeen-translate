@@ -51,7 +51,7 @@ export default {
             "X-Title": "StepTuDeen Translator"
           },
           body: JSON.stringify({
-            model: "google/gemma-4-31b-it:free",
+            model: "nvidia/nemotron-3.5-lightning:free",
             messages: [
          {
   role: "system",
