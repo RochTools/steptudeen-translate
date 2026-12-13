@@ -39,9 +39,8 @@ export default {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 120000);
-      let response;
-      try {
-        response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      const callAI = () =>
+        fetch("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
           signal: controller.signal,
           headers: {
@@ -118,23 +117,39 @@ Return ONLY the translated HTML.
             ]
           })
         });
+
+      // Models that gave poor translations: if one answers, retry (up to 3 tries)
+      const blockedModels = ["liquid", "lfm", "nano"];
+      let response, result, translation = null, rejected = false;
+      try {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          response = await callAI();
+          result = await response.json();
+          if (!response.ok) break;
+          const text = result.choices?.[0]?.message?.content;
+          const usedModel = String(result.model || "").toLowerCase();
+          if (blockedModels.some(b => usedModel.includes(b))) {
+            rejected = true;
+            continue;
+          }
+          rejected = false;
+          translation = text;
+          break;
+        }
       } catch (e) {
         return json({ error: "AI timeout", details: String(e) }, 504);
       } finally {
         clearTimeout(timer);
       }
 
-      const result = await response.json();
       if (!response.ok) {
         return json({ error: "AI translation failed", details: result.error?.message || "Provider error" }, 502);
       }
-      const translation = result.choices?.[0]?.message?.content;
+      if (rejected) {
+        return json({ error: "Low quality model used, please try again" }, 502);
+      }
       if (typeof translation !== "string" || !translation.trim()) {
         return json({ error: "Empty AI response" }, 502);
-      }
-      const usedModel = String(result.model || "").toLowerCase();
-      if (usedModel.includes("liquid") || usedModel.includes("lfm")) {
-        return json({ error: "Low quality model used, please try again" }, 502);
       }
       await env.TRANSLATIONS.put(cacheKey, translation, { expirationTtl: 2592000 });
       return json({ success: true, cached: false, translation });
