@@ -52,8 +52,8 @@ export default {
           },
           body: JSON.stringify({
             models: [
-              "nvidia/nemotron-3-ultra-550b-a55b:free",
               "nvidia/nemotron-3.5-super-vl:free",
+              "nvidia/nemotron-3-ultra-550b-a55b:free",
               "openrouter/free"
             ],
             provider: {
@@ -85,6 +85,9 @@ RELIGIOUS CONTENT:
 - Keep Quranic verses, references and religious meanings accurate.
 - Do not invent Quranic quotations.
 - Translate religious expressions naturally.
+- Keep Quranic verse text in Arabic, but write surah names in the target language,
+  e.g. "Surah Al-Isra" in English/French/Spanish, "सूरह अल-इसरा" in Hindi.
+  Never leave Arabic-script surah names inside a non-Arabic, non-Urdu translation.
 
 HINDI:
 - Use natural Devanagari Hindi.
