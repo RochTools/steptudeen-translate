@@ -38,7 +38,7 @@ export default {
       if (cached) return json({ success: true, cached: true, translation: cached });
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 40000);
+      const timer = setTimeout(() => controller.abort(), 120000);
       let response;
       try {
         response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -51,7 +51,14 @@ export default {
             "X-Title": "StepTuDeen Translator"
           },
           body: JSON.stringify({
-            model: "openrouter/free",
+            models: [
+              "nvidia/nemotron-3-ultra-550b-a55b:free",
+              "nvidia/nemotron-3.5-super-vl:free",
+              "openrouter/free"
+            ],
+            provider: {
+              ignore: ["Liquid"]
+            },
             messages: [
          {
   role: "system",
@@ -85,6 +92,8 @@ HINDI:
 - Preserve commonly understood Islamic terms such as Allah,
   Dua, Rizq, Halal and Imaan where appropriate.
 - Never use awkward literal translations.
+- Use nukta letters (ग़, ज़, फ़, क़) correctly for Arabic/Urdu words.
+- Write surah names in standard form, e.g. सूरह ग़ाफ़िर.
 
 URDU:
 - Use fluent, natural Urdu script.
@@ -93,6 +102,8 @@ URDU:
 ENGLISH:
 - Use natural, professional English.
 - Avoid literal translations and unnatural expressions.
+- Never add sentences that are not in the original.
+- Do not transliterate Urdu words into English letters (write "old age", not "Bhagap").
 
 Before returning, silently review the complete translation
 for accuracy, grammar and readability.
@@ -117,6 +128,10 @@ Return ONLY the translated HTML.
       const translation = result.choices?.[0]?.message?.content;
       if (typeof translation !== "string" || !translation.trim()) {
         return json({ error: "Empty AI response" }, 502);
+      }
+      const usedModel = String(result.model || "").toLowerCase();
+      if (usedModel.includes("liquid") || usedModel.includes("lfm")) {
+        return json({ error: "Low quality model used, please try again" }, 502);
       }
       await env.TRANSLATIONS.put(cacheKey, translation, { expirationTtl: 2592000 });
       return json({ success: true, cached: false, translation });
